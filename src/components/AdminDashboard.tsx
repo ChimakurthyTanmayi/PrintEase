@@ -17,8 +17,18 @@ import {
   ShieldCheck,
   Menu,
   ArrowLeft,
+  AlertTriangle,
 } from 'lucide-react';
-import { auth, authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import {
+  auth,
+  authFetch,
+  completeGoogleRedirectSignIn,
+  describeAuthError,
+  logOut,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+  type AuthErrorDetails,
+} from '../lib/firebase.ts';
 import {
   createShop,
   getMyShops,
@@ -64,6 +74,7 @@ export function AdminDashboard({
   const [user, setUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
 
   const [shops, setShops] = useState<ShopConfig[]>([]);
   const [activeShop, setActiveShop] = useState<ShopConfig | null>(null);
@@ -100,11 +111,30 @@ export function AdminDashboard({
   const [purgeTarget, setPurgeTarget] = useState<PrintOrder | null>(null);
 
   useEffect(() => {
+    let mounted = true;
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
+      if (u) setAuthError(null);
     });
-    return unsub;
+
+    completeGoogleRedirectSignIn().catch((error) => {
+      if (!mounted) return;
+      const err = error as { code?: string; message?: string };
+      console.error('Firebase Google Sign-in Error:', err?.code, err?.message, error);
+      const details = describeAuthError(error);
+      setAuthError(details);
+      if (details.isCancelled) {
+        onToast('info', details.userTitle, `${details.code}: ${details.userMessage}`);
+      } else {
+        onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -246,12 +276,38 @@ export function AdminDashboard({
   }, [selectedOrder?.orderId, selectedOrder?.filesPurged, activeShop?.shopId]);
 
   const handleSignIn = async () => {
+    if (signingIn) return;
     setSigningIn(true);
+    setAuthError(null);
     try {
       await signInWithGoogle();
-    } catch {
-      onToast('error', 'Sign-in cancelled or failed');
+    } catch (error) {
+      const err = error as { code?: string; message?: string };
+      console.error('Firebase Google Sign-in Error:', err?.code, err?.message, error);
+      const details = describeAuthError(error);
+      setAuthError(details);
+      if (details.isCancelled) {
+        onToast('info', details.userTitle, `${details.code}: ${details.userMessage}`);
+      } else {
+        onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
+      }
     } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (error) {
+      const err = error as { code?: string; message?: string };
+      console.error('Firebase Google Sign-in Error:', err?.code, err?.message, error);
+      const details = describeAuthError(error);
+      setAuthError(details);
+      onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
       setSigningIn(false);
     }
   };
@@ -447,7 +503,10 @@ export function AdminDashboard({
           <div className="mt-5 grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
             <button
               type="button"
-              onClick={() => setAuthMode('login')}
+              onClick={() => {
+                setAuthMode('login');
+                setAuthError(null);
+              }}
               className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
                 authMode === 'login'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -458,7 +517,10 @@ export function AdminDashboard({
             </button>
             <button
               type="button"
-              onClick={() => setAuthMode('register')}
+              onClick={() => {
+                setAuthMode('register');
+                setAuthError(null);
+              }}
               className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
                 authMode === 'register'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -474,6 +536,34 @@ export function AdminDashboard({
               ? 'Sign in with your Google account to access your isolated shop dashboard, review uploaded documents, and approve print jobs.'
               : 'Create a new shop owner account with Google—no password to remember. Right after signing in, you can register your print shop, set INR rates, and download your unique QR code.'}
           </p>
+
+          {authError && (
+            <div
+              role="alert"
+              className="mt-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-semibold text-rose-950">{authError.userTitle}</p>
+                  <p className="leading-relaxed">{authError.userMessage}</p>
+                  <p className="font-mono text-[11px] text-rose-700 break-all">
+                    Error code: {authError.code}
+                  </p>
+                </div>
+              </div>
+              {authError.canRetryWithRedirect && (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleRedirectSignIn()}
+                  className="mt-2 w-full py-2 px-3 rounded-lg bg-white border border-rose-300 text-rose-800 font-semibold hover:bg-rose-100 transition-colors disabled:opacity-60"
+                >
+                  Continue with Redirect Sign-In
+                </button>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
