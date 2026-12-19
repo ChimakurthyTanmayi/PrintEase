@@ -1,0 +1,6 @@
+{
+  "name": "PrintEase",
+  "description": "Smart multi-tenant print shop management platform with QR/NFC document upload, real-time order tracking, and privacy-first ephemeral file storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

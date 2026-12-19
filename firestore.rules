@@ -1,0 +1,320 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPlatformAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'tanmayich216@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 64 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidOrderCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 32 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isShopOwner(shopId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/shops/$(shopId)) &&
+        get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidAllowedSizes(sizes) {
+      return sizes is list &&
+        sizes.size() >= 1 &&
+        sizes.size() <= 6 &&
+        sizes.hasOnly(['A4', 'A3', 'Letter', 'Legal']);
+    }
+
+    function isValidFileIds(fileIds) {
+      return fileIds is list &&
+        fileIds.size() >= 1 &&
+        fileIds.size() <= 10 &&
+        fileIds[0] is string &&
+        fileIds[0].size() >= 4 &&
+        fileIds[0].size() <= 128;
+    }
+
+    function isValidOptionalFileNames(data) {
+      return !('fileNames' in data) || (
+        data.fileNames is list &&
+        data.fileNames.size() >= 1 &&
+        data.fileNames.size() <= 10 &&
+        data.fileNames[0] is string &&
+        data.fileNames[0].size() >= 1 &&
+        data.fileNames[0].size() <= 140
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidShop(data, shopId) {
+      return data.keys().hasAll([
+        'shopId', 'ownerUid', 'ownerEmail', 'slug', 'name', 'address', 'contactPhone',
+        'bwSingleRate', 'bwDoubleRate', 'colorSingleRate', 'colorDoubleRate', 'a3Multiplier',
+        'allowedSizes', 'maxFileSizeMb', 'retentionHours', 'publicUploadEnabled',
+        'publicLinkToken', 'isDemo', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'shopId', 'ownerUid', 'ownerEmail', 'slug', 'name', 'address', 'contactPhone',
+        'bwSingleRate', 'bwDoubleRate', 'colorSingleRate', 'colorDoubleRate', 'a3Multiplier',
+        'allowedSizes', 'maxFileSizeMb', 'retentionHours', 'publicUploadEnabled',
+        'publicLinkToken', 'isDemo', 'createdAt', 'updatedAt'
+      ]) &&
+      data.shopId == shopId &&
+      isValidId(data.shopId) &&
+      isValidId(data.ownerUid) &&
+      data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
+      isValidSlug(data.slug) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.address is string && data.address.size() >= 3 && data.address.size() <= 240 &&
+      data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 24 &&
+      data.bwSingleRate is number && data.bwSingleRate >= 0 && data.bwSingleRate <= 500 &&
+      data.bwDoubleRate is number && data.bwDoubleRate >= 0 && data.bwDoubleRate <= 500 &&
+      data.colorSingleRate is number && data.colorSingleRate >= 0 && data.colorSingleRate <= 1000 &&
+      data.colorDoubleRate is number && data.colorDoubleRate >= 0 && data.colorDoubleRate <= 1000 &&
+      data.a3Multiplier is number && data.a3Multiplier >= 1 && data.a3Multiplier <= 10 &&
+      isValidAllowedSizes(data.allowedSizes) &&
+      data.maxFileSizeMb is number && data.maxFileSizeMb >= 1 && data.maxFileSizeMb <= 50 &&
+      data.retentionHours is number && data.retentionHours >= 1 && data.retentionHours <= 168 &&
+      data.publicUploadEnabled is bool &&
+      isValidId(data.publicLinkToken) &&
+      data.isDemo is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidShopDirectory(data, slug) {
+      return data.keys().hasAll([
+        'shopId', 'ownerUid', 'slug', 'name', 'address', 'contactPhone',
+        'bwSingleRate', 'bwDoubleRate', 'colorSingleRate', 'colorDoubleRate', 'a3Multiplier',
+        'allowedSizes', 'maxFileSizeMb', 'publicUploadEnabled', 'publicLinkToken', 'isDemo', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'shopId', 'ownerUid', 'slug', 'name', 'address', 'contactPhone',
+        'bwSingleRate', 'bwDoubleRate', 'colorSingleRate', 'colorDoubleRate', 'a3Multiplier',
+        'allowedSizes', 'maxFileSizeMb', 'publicUploadEnabled', 'publicLinkToken', 'isDemo', 'updatedAt'
+      ]) &&
+      isValidId(data.shopId) &&
+      isValidId(data.ownerUid) &&
+      data.slug == slug &&
+      isValidSlug(data.slug) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.address is string && data.address.size() >= 3 && data.address.size() <= 240 &&
+      data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 24 &&
+      data.bwSingleRate is number && data.bwSingleRate >= 0 && data.bwSingleRate <= 500 &&
+      data.bwDoubleRate is number && data.bwDoubleRate >= 0 && data.bwDoubleRate <= 500 &&
+      data.colorSingleRate is number && data.colorSingleRate >= 0 && data.colorSingleRate <= 1000 &&
+      data.colorDoubleRate is number && data.colorDoubleRate >= 0 && data.colorDoubleRate <= 1000 &&
+      data.a3Multiplier is number && data.a3Multiplier >= 1 && data.a3Multiplier <= 10 &&
+      isValidAllowedSizes(data.allowedSizes) &&
+      data.maxFileSizeMb is number && data.maxFileSizeMb >= 1 && data.maxFileSizeMb <= 50 &&
+      data.publicUploadEnabled is bool &&
+      isValidId(data.publicLinkToken) &&
+      data.isDemo is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPrintOrder(data, shopId, orderId) {
+      return data.keys().hasAll([
+        'orderId', 'orderCode', 'shopId', 'shopSlug', 'shopName', 'customerName', 'customerPhone',
+        'copies', 'colorMode', 'duplexMode', 'paperSize', 'pageRange', 'totalPages',
+        'estimatedCostInr', 'filesCount', 'fileIds', 'status', 'rejectionReason',
+        'printAgentStatus', 'filesPurged', 'isDemo', 'retentionExpiresAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderId', 'orderCode', 'shopId', 'shopSlug', 'shopName', 'customerName', 'customerPhone',
+        'copies', 'colorMode', 'duplexMode', 'paperSize', 'pageRange', 'totalPages',
+        'estimatedCostInr', 'filesCount', 'fileIds', 'fileNames', 'status', 'rejectionReason',
+        'printAgentStatus', 'filesPurged', 'isDemo', 'retentionExpiresAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderId == orderId &&
+      isValidId(data.orderId) &&
+      isValidOrderCode(data.orderCode) &&
+      data.shopId == shopId &&
+      isValidId(data.shopId) &&
+      isValidSlug(data.shopSlug) &&
+      data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 100 &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.customerPhone is string && data.customerPhone.size() <= 20 &&
+      data.copies is number && data.copies >= 1 && data.copies <= 500 &&
+      data.colorMode in ['bw', 'color'] &&
+      data.duplexMode in ['single', 'double'] &&
+      data.paperSize in ['A4', 'A3', 'Letter', 'Legal'] &&
+      data.pageRange is string && data.pageRange.size() >= 1 && data.pageRange.size() <= 40 &&
+      data.totalPages is number && data.totalPages >= 1 && data.totalPages <= 5000 &&
+      data.estimatedCostInr is number && data.estimatedCostInr >= 0 && data.estimatedCostInr <= 500000 &&
+      data.filesCount is number && data.filesCount >= 1 && data.filesCount <= 10 &&
+      isValidFileIds(data.fileIds) &&
+      isValidOptionalFileNames(data) &&
+      data.status in ['Submitted', 'Awaiting Approval', 'Approved', 'Printing', 'Ready for Collection', 'Rejected'] &&
+      data.rejectionReason is string && data.rejectionReason.size() <= 240 &&
+      data.printAgentStatus in ['Idle', 'Queued (Simulated)', 'Spooling (Simulated)', 'Printed (Simulated)'] &&
+      data.filesPurged is bool &&
+      data.isDemo is bool &&
+      data.retentionExpiresAt is string && data.retentionExpiresAt.size() >= 10 && data.retentionExpiresAt.size() <= 40 &&
+      data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
+      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidOrderTracking(data, orderCode) {
+      return data.keys().hasAll([
+        'orderCode', 'orderId', 'shopId', 'shopName', 'status', 'copies',
+        'colorMode', 'duplexMode', 'paperSize', 'totalPages', 'estimatedCostInr',
+        'filesCount', 'rejectionReason', 'filesPurged', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'orderCode', 'orderId', 'shopId', 'shopName', 'status', 'copies',
+        'colorMode', 'duplexMode', 'paperSize', 'totalPages', 'estimatedCostInr',
+        'filesCount', 'rejectionReason', 'filesPurged', 'updatedAt'
+      ]) &&
+      data.orderCode == orderCode &&
+      isValidOrderCode(data.orderCode) &&
+      isValidId(data.orderId) &&
+      isValidId(data.shopId) &&
+      data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 100 &&
+      data.status in ['Submitted', 'Awaiting Approval', 'Approved', 'Printing', 'Ready for Collection', 'Rejected'] &&
+      data.copies is number && data.copies >= 1 && data.copies <= 500 &&
+      data.colorMode in ['bw', 'color'] &&
+      data.duplexMode in ['single', 'double'] &&
+      data.paperSize in ['A4', 'A3', 'Letter', 'Legal'] &&
+      data.totalPages is number && data.totalPages >= 1 && data.totalPages <= 5000 &&
+      data.estimatedCostInr is number && data.estimatedCostInr >= 0 && data.estimatedCostInr <= 500000 &&
+      data.filesCount is number && data.filesCount >= 1 && data.filesCount <= 10 &&
+      data.rejectionReason is string && data.rejectionReason.size() <= 240 &&
+      data.filesPurged is bool &&
+      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Shops (Private owner configuration)
+    match /shops/{shopId} {
+      allow get: if isValidId(shopId) && (
+        (isVerifiedUser() && existing().ownerUid == request.auth.uid) ||
+        isPlatformAdmin()
+      );
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(shopId) &&
+        isVerifiedUser() &&
+        isValidShop(incoming(), shopId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(shopId) &&
+        isVerifiedUser() &&
+        isValidShop(incoming(), shopId) &&
+        (existing().ownerUid == request.auth.uid || isPlatformAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().shopId == existing().shopId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(shopId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isPlatformAdmin());
+
+      // 2. Tenant-isolated Orders subcollection
+      match /orders/{orderId} {
+        allow get: if isValidId(shopId) && isValidId(orderId) && (isShopOwner(shopId) || isPlatformAdmin());
+        allow list: if isValidId(shopId) && (isShopOwner(shopId) || isPlatformAdmin());
+        allow create: if isValidId(shopId) && isValidId(orderId) &&
+          isValidPrintOrder(incoming(), shopId, orderId) &&
+          (
+            // Verified shop owner creating demo sample orders
+            (isShopOwner(shopId) && incoming().isDemo == true) ||
+            // Unauthenticated customer submitting to an active public storefront
+            (
+              incoming().status == 'Awaiting Approval' &&
+              incoming().printAgentStatus == 'Idle' &&
+              incoming().filesPurged == false &&
+              incoming().isDemo == false &&
+              exists(/databases/$(database)/documents/shopDirectory/$(incoming().shopSlug)) &&
+              get(/databases/$(database)/documents/shopDirectory/$(incoming().shopSlug)).data.shopId == shopId &&
+              get(/databases/$(database)/documents/shopDirectory/$(incoming().shopSlug)).data.publicUploadEnabled == true
+            )
+          );
+        allow update: if isValidId(shopId) && isValidId(orderId) &&
+          isValidPrintOrder(incoming(), shopId, orderId) &&
+          (isShopOwner(shopId) || isPlatformAdmin()) &&
+          incoming().orderId == existing().orderId &&
+          incoming().orderCode == existing().orderCode &&
+          incoming().shopId == existing().shopId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'rejectionReason', 'printAgentStatus', 'filesPurged', 'updatedAt'
+          ]);
+        allow delete: if isValidId(shopId) && isValidId(orderId) && (isShopOwner(shopId) || isPlatformAdmin());
+      }
+    }
+
+    // 3. Public Shop Directory (Storefront config without owner private metadata)
+    match /shopDirectory/{slug} {
+      allow get: if isValidSlug(slug);
+      allow list: if existing().isDemo == true;
+      allow create: if isValidSlug(slug) &&
+        isVerifiedUser() &&
+        isValidShopDirectory(incoming(), slug) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/shops/$(incoming().shopId));
+      allow update: if isValidSlug(slug) &&
+        isVerifiedUser() &&
+        isValidShopDirectory(incoming(), slug) &&
+        (existing().ownerUid == request.auth.uid || isPlatformAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().shopId == existing().shopId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidSlug(slug) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isPlatformAdmin());
+    }
+
+    // 4. Customer Order Tracking (No PII, lookup by high-entropy orderCode only)
+    match /orderTracking/{orderCode} {
+      allow get: if isValidOrderCode(orderCode);
+      allow list: if false;
+      allow create: if isValidOrderCode(orderCode) &&
+        isValidOrderTracking(incoming(), orderCode) &&
+        (
+          isShopOwner(incoming().shopId) ||
+          (
+            incoming().status == 'Awaiting Approval' &&
+            incoming().filesPurged == false &&
+            existsAfter(/databases/$(database)/documents/shops/$(incoming().shopId)/orders/$(incoming().orderId))
+          )
+        );
+      allow update: if isValidOrderCode(orderCode) &&
+        isValidOrderTracking(incoming(), orderCode) &&
+        (isShopOwner(existing().shopId) || isPlatformAdmin()) &&
+        incoming().orderCode == existing().orderCode &&
+        incoming().orderId == existing().orderId &&
+        incoming().shopId == existing().shopId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rejectionReason', 'filesPurged', 'updatedAt'
+        ]);
+      allow delete: if isValidOrderCode(orderCode) && (isShopOwner(existing().shopId) || isPlatformAdmin());
+    }
+  }
+}

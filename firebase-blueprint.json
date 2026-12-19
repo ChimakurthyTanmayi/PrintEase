@@ -1,0 +1,214 @@
+{
+  "entities": {
+    "Shop": {
+      "title": "Shop",
+      "description": "Private multi-tenant print shop configuration owned by a verified shop administrator.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "contactPhone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "bwSingleRate": { "type": "number" },
+        "bwDoubleRate": { "type": "number" },
+        "colorSingleRate": { "type": "number" },
+        "colorDoubleRate": { "type": "number" },
+        "a3Multiplier": { "type": "number" },
+        "allowedSizes": { "type": "array" },
+        "maxFileSizeMb": { "type": "number" },
+        "retentionHours": { "type": "number" },
+        "publicUploadEnabled": { "type": "boolean" },
+        "publicLinkToken": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shopId",
+        "ownerUid",
+        "ownerEmail",
+        "slug",
+        "name",
+        "address",
+        "contactPhone",
+        "bwSingleRate",
+        "bwDoubleRate",
+        "colorSingleRate",
+        "colorDoubleRate",
+        "a3Multiplier",
+        "allowedSizes",
+        "maxFileSizeMb",
+        "retentionHours",
+        "publicUploadEnabled",
+        "publicLinkToken",
+        "isDemo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShopDirectory": {
+      "title": "ShopDirectory",
+      "description": "Public storefront configuration for a shop upload page (no owner private metadata).",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "contactPhone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "bwSingleRate": { "type": "number" },
+        "bwDoubleRate": { "type": "number" },
+        "colorSingleRate": { "type": "number" },
+        "colorDoubleRate": { "type": "number" },
+        "a3Multiplier": { "type": "number" },
+        "allowedSizes": { "type": "array" },
+        "maxFileSizeMb": { "type": "number" },
+        "publicUploadEnabled": { "type": "boolean" },
+        "publicLinkToken": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isDemo": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shopId",
+        "ownerUid",
+        "slug",
+        "name",
+        "address",
+        "contactPhone",
+        "bwSingleRate",
+        "bwDoubleRate",
+        "colorSingleRate",
+        "colorDoubleRate",
+        "a3Multiplier",
+        "allowedSizes",
+        "maxFileSizeMb",
+        "publicUploadEnabled",
+        "publicLinkToken",
+        "isDemo",
+        "updatedAt"
+      ]
+    },
+    "PrintOrder": {
+      "title": "PrintOrder",
+      "description": "A print job submitted to a specific shop.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "shopId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopSlug": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "copies": { "type": "number" },
+        "colorMode": { "type": "string", "enum": ["bw", "color"] },
+        "duplexMode": { "type": "string", "enum": ["single", "double"] },
+        "paperSize": { "type": "string", "enum": ["A4", "A3", "Letter", "Legal"] },
+        "pageRange": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "totalPages": { "type": "number" },
+        "estimatedCostInr": { "type": "number" },
+        "filesCount": { "type": "number" },
+        "fileIds": { "type": "array" },
+        "fileNames": { "type": "array" },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "Awaiting Approval", "Approved", "Printing", "Ready for Collection", "Rejected"]
+        },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "printAgentStatus": { "type": "string", "enum": ["Idle", "Queued (Simulated)", "Spooling (Simulated)", "Printed (Simulated)"] },
+        "filesPurged": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "retentionExpiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "orderCode",
+        "shopId",
+        "shopSlug",
+        "shopName",
+        "customerName",
+        "copies",
+        "colorMode",
+        "duplexMode",
+        "paperSize",
+        "pageRange",
+        "totalPages",
+        "estimatedCostInr",
+        "filesCount",
+        "fileIds",
+        "status",
+        "printAgentStatus",
+        "filesPurged",
+        "isDemo",
+        "retentionExpiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Minimal non-PII status tracking record keyed by high-entropy orderCode.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "Awaiting Approval", "Approved", "Printing", "Ready for Collection", "Rejected"]
+        },
+        "copies": { "type": "number" },
+        "colorMode": { "type": "string", "enum": ["bw", "color"] },
+        "duplexMode": { "type": "string", "enum": ["single", "double"] },
+        "paperSize": { "type": "string", "enum": ["A4", "A3", "Letter", "Legal"] },
+        "totalPages": { "type": "number" },
+        "estimatedCostInr": { "type": "number" },
+        "filesCount": { "type": "number" },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "filesPurged": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderCode",
+        "orderId",
+        "shopId",
+        "shopName",
+        "status",
+        "copies",
+        "colorMode",
+        "duplexMode",
+        "paperSize",
+        "totalPages",
+        "estimatedCostInr",
+        "filesCount",
+        "filesPurged",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Private shop configuration and settings isolated to the shop owner."
+    },
+    "/shopDirectory/{slug}": {
+      "schema": { "$ref": "#/entities/ShopDirectory" },
+      "description": "Public storefront configuration for QR/NFC customer upload pages."
+    },
+    "/shops/{shopId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PrintOrder" },
+      "description": "Tenant-isolated print orders belonging to a specific shop."
+    },
+    "/orderTracking/{orderCode}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Customer order tracking status record (no customer PII)."
+    }
+  }
+}
