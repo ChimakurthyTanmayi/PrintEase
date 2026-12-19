@@ -208,6 +208,7 @@ export enum OperationType {
 }
 
 export interface FirestoreErrorInfo {
+  code?: string;
   error: string;
   operationType: OperationType;
   path: string | null;
@@ -224,13 +225,124 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export interface ReadableFirestoreError {
+  code: string;
+  message: string;
+  userTitle: string;
+  userMessage: string;
+}
+
+export function extractFirebaseError(error: unknown): { code: string; message: string } {
+  const errObj = (error && typeof error === 'object' ? error : {}) as {
+    code?: unknown;
+    message?: unknown;
+    rawMessage?: unknown;
+  };
+  let code = typeof errObj.code === 'string' && errObj.code ? errObj.code : '';
+  let message =
+    typeof errObj.rawMessage === 'string' && errObj.rawMessage
+      ? errObj.rawMessage
+      : typeof errObj.message === 'string'
+        ? errObj.message
+        : error instanceof Error
+          ? error.message
+          : String(error);
+
+  if (!code && message.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(message) as { code?: string; error?: string };
+      if (parsed.code) code = parsed.code;
+      if (parsed.error) message = parsed.error;
+    } catch {
+      // Leave as-is
+    }
+  }
+
+  return { code: code || 'firestore/unknown', message };
+}
+
+export function describeFirestoreError(error: unknown): ReadableFirestoreError {
+  const { code, message } = extractFirebaseError(error);
+  console.error('Firestore Operation Error:', code, message, error);
+
+  switch (code) {
+    case 'permission-denied':
+      return {
+        code,
+        message,
+        userTitle: 'Permission denied',
+        userMessage:
+          'Firestore rejected this request. Confirm you are signed in with a verified Google account, all fields meet the length requirements, and the latest firestore.rules are deployed.',
+      };
+    case 'unauthenticated':
+      return {
+        code,
+        message,
+        userTitle: 'Sign-in required',
+        userMessage: 'Your session expired. Please sign out and log in with Google again.',
+      };
+    case 'not-found':
+      return {
+        code,
+        message,
+        userTitle: 'Database or document not found',
+        userMessage: `Verify Firestore database "${firebasePublicInfo.firestoreDatabaseId}" exists in project "${firebasePublicInfo.projectId}".`,
+      };
+    case 'unavailable':
+      return {
+        code,
+        message,
+        userTitle: 'Database temporarily unavailable',
+        userMessage: 'Could not reach Cloud Firestore. Check your internet connection and try again.',
+      };
+    case 'resource-exhausted':
+      return {
+        code,
+        message,
+        userTitle: 'Firestore quota exceeded',
+        userMessage:
+          'Daily free-tier Firestore quota has been reached. Quota resets at midnight Pacific time.',
+      };
+    case 'failed-precondition':
+      return {
+        code,
+        message,
+        userTitle: 'Firestore precondition failed',
+        userMessage: `${message} Check Firestore indexes or database configuration.`,
+      };
+    case 'validation/invalid-input':
+      return {
+        code,
+        message,
+        userTitle: 'Please check your shop details',
+        userMessage: message,
+      };
+    case 'slug/conflict':
+      return {
+        code,
+        message,
+        userTitle: 'Shop link already taken',
+        userMessage: 'Please try a slightly different shop name so we can create a unique QR link.',
+      };
+    default:
+      return {
+        code,
+        message,
+        userTitle: 'Database error',
+        userMessage: message || 'Unable to complete the Firestore operation.',
+      };
+  }
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
 ): never {
+  const { code, message: rawMessage } = extractFirebaseError(error);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    code,
+    error: rawMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -246,8 +358,14 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', code, rawMessage, errInfo);
+  const wrapped = new Error(JSON.stringify(errInfo)) as Error & {
+    code?: string;
+    rawMessage?: string;
+  };
+  wrapped.code = code;
+  wrapped.rawMessage = rawMessage;
+  throw wrapped;
 }
 
 export async function testConnection(): Promise<void> {

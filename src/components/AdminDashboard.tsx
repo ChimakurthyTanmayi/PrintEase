@@ -24,10 +24,12 @@ import {
   authFetch,
   completeGoogleRedirectSignIn,
   describeAuthError,
+  describeFirestoreError,
   logOut,
   signInWithGoogle,
   signInWithGoogleRedirect,
   type AuthErrorDetails,
+  type ReadableFirestoreError,
 } from '../lib/firebase.ts';
 import {
   createShop,
@@ -79,9 +81,12 @@ export function AdminDashboard({
   const [shops, setShops] = useState<ShopConfig[]>([]);
   const [activeShop, setActiveShop] = useState<ShopConfig | null>(null);
   const [loadingShops, setLoadingShops] = useState(false);
+  const [shopsLoadError, setShopsLoadError] = useState<ReadableFirestoreError | null>(null);
+  const [shopsReloadKey, setShopsReloadKey] = useState(0);
 
   // Onboarding / Register New Shop Form State
   const [onboardingBusy, setOnboardingBusy] = useState(false);
+  const [shopFormError, setShopFormError] = useState<ReadableFirestoreError | null>(null);
   const [showNewShopModal, setShowNewShopModal] = useState(false);
   const [newShopName, setNewShopName] = useState('');
   const [newShopAddress, setNewShopAddress] = useState('');
@@ -141,11 +146,13 @@ export function AdminDashboard({
     if (!authReady || !user) {
       setShops([]);
       setActiveShop(null);
+      setShopsLoadError(null);
       return;
     }
     let mounted = true;
     const load = async () => {
       setLoadingShops(true);
+      setShopsLoadError(null);
       try {
         const myShops = await getMyShops(user.uid);
         if (!mounted) return;
@@ -157,8 +164,11 @@ export function AdminDashboard({
         } else {
           setActiveShop(null);
         }
-      } catch {
-        if (mounted) onToast('error', 'Could not load your shops');
+      } catch (error) {
+        if (!mounted) return;
+        const details = describeFirestoreError(error);
+        setShopsLoadError(details);
+        onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
       } finally {
         if (mounted) setLoadingShops(false);
       }
@@ -167,7 +177,7 @@ export function AdminDashboard({
     return () => {
       mounted = false;
     };
-  }, [authReady, user]);
+  }, [authReady, user, shopsReloadKey]);
 
   // Firestore real-time subscription for active shop orders
   useEffect(() => {
@@ -314,38 +324,80 @@ export function AdminDashboard({
 
   const handleCreateCustomShop = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user || onboardingBusy) return;
+    setShopFormError(null);
+
+    const cleanName = newShopName.trim();
+    const cleanAddress = newShopAddress.trim();
+    const cleanPhone = newShopPhone.trim();
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setShopFormError({
+        code: 'validation/invalid-name',
+        message: 'Shop name must be between 2 and 100 characters.',
+        userTitle: 'Invalid shop name',
+        userMessage: 'Shop name must be between 2 and 100 characters.',
+      });
+      return;
+    }
+    if (cleanAddress.length < 3 || cleanAddress.length > 240) {
+      setShopFormError({
+        code: 'validation/invalid-address',
+        message: 'Shop address must be between 3 and 240 characters.',
+        userTitle: 'Invalid shop address',
+        userMessage: 'Shop address must be between 3 and 240 characters.',
+      });
+      return;
+    }
+    if (cleanPhone.length < 6 || cleanPhone.length > 24) {
+      setShopFormError({
+        code: 'validation/invalid-phone',
+        message: 'Contact phone must be between 6 and 24 characters.',
+        userTitle: 'Invalid phone number',
+        userMessage: 'Contact phone must be between 6 and 24 characters.',
+      });
+      return;
+    }
+
     setOnboardingBusy(true);
     try {
       const created = await createShop({
         ownerUid: user.uid,
         ownerEmail: user.email || '',
-        name: newShopName,
-        slug: slugifyShopName(newShopName),
-        address: newShopAddress,
-        contactPhone: newShopPhone,
+        name: cleanName,
+        slug: slugifyShopName(cleanName),
+        address: cleanAddress,
+        contactPhone: cleanPhone,
         isDemo: false,
+        preventDuplicateForOwner: !showNewShopModal,
       });
-      setShops((prev) => [created, ...prev]);
+      setShops((prev) =>
+        prev.some((s) => s.shopId === created.shopId) ? prev : [created, ...prev],
+      );
       setActiveShop(created);
       setNewShopName('');
       setNewShopAddress('');
       setNewShopPhone('');
+      setShopFormError(null);
       setShowNewShopModal(false);
       setTab('qr');
-      onToast('success', 'Print shop created', `Live link: /shop/${created.slug}`);
-    } catch {
-      onToast('error', 'Could not create shop');
+      onToast('success', 'Print shop ready', `${created.name} · /shop/${created.slug}`);
+    } catch (error) {
+      const details = describeFirestoreError(error);
+      setShopFormError(details);
+      onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
     } finally {
       setOnboardingBusy(false);
     }
   };
 
   const handleLaunchDemoSandbox = async () => {
-    if (!user) return;
+    if (!user || onboardingBusy) return;
     setOnboardingBusy(true);
+    setShopFormError(null);
+    let createdShop: ShopConfig | null = null;
     try {
-      const created = await createShop({
+      createdShop = await createShop({
         ownerUid: user.uid,
         ownerEmail: user.email || '',
         name: 'Kora Digital Press (Demo)',
@@ -354,17 +406,28 @@ export function AdminDashboard({
         contactPhone: '+91 80 4123 8899',
         isDemo: true,
       });
-      await seedDemoOrdersForShop(created);
-      setShops((prev) => [created, ...prev]);
-      setActiveShop(created);
+      setShops((prev) =>
+        prev.some((s) => s.shopId === createdShop!.shopId) ? prev : [createdShop!, ...prev],
+      );
+      setActiveShop(createdShop);
+      await seedDemoOrdersForShop(createdShop);
       onToast(
         'success',
         'Demo shop & sample orders ready',
         'Explore approvals, PDF previews, and QR code downloads.',
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to launch demo shop';
-      onToast('error', 'Demo setup failed', msg);
+    } catch (error) {
+      const details = describeFirestoreError(error);
+      if (createdShop) {
+        onToast(
+          'info',
+          'Demo shop created (sample PDFs unavailable)',
+          'Your shop is saved in Firestore, but sample PDFs require the backend server API.',
+        );
+      } else {
+        setShopFormError(details);
+        onToast('error', details.userTitle, `${details.code}: ${details.userMessage}`);
+      }
     } finally {
       setOnboardingBusy(false);
     }
@@ -595,8 +658,52 @@ export function AdminDashboard({
     );
   }
 
+  // Loading shops for authenticated owner
+  if (loadingShops) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-3">
+        <div className="w-8 h-8 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-medium text-slate-700">Loading your print shop...</p>
+      </div>
+    );
+  }
+
+  // Failed to query owner shops -> show real error & retry (avoid duplicate creation)
+  if (shopsLoadError && !activeShop) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 space-y-4">
+          <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <h2 className="text-lg font-bold text-slate-900">{shopsLoadError.userTitle}</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">{shopsLoadError.userMessage}</p>
+          <p className="font-mono text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 break-all">
+            Error code: {shopsLoadError.code}
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShopsReloadKey((k) => k + 1)}
+              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-xl"
+            >
+              Try Again
+            </button>
+            <button
+              type="button"
+              onClick={() => void logOut()}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-xl"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Authenticated User with No Shop Yet -> Onboarding Wizard
-  if (!loadingShops && !activeShop) {
+  if (!activeShop) {
     return (
       <div className="min-h-screen bg-slate-50 py-12 px-4 sm:px-6">
         <div className="max-w-3xl mx-auto">
@@ -644,50 +751,88 @@ export function AdminDashboard({
               className="md:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
             >
               <h2 className="text-lg font-bold text-slate-900">Or Register Your Print Shop</h2>
+
+              {shopFormError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1"
+                >
+                  <p className="font-semibold text-rose-950">{shopFormError.userTitle}</p>
+                  <p>{shopFormError.userMessage}</p>
+                  <p className="font-mono text-[11px] text-rose-700 break-all">
+                    Error code: {shopFormError.code}
+                  </p>
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Shop Name</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Shop Name (2–100 chars)
+                </label>
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={100}
                   value={newShopName}
-                  onChange={(e) => setNewShopName(e.target.value)}
+                  onChange={(e) => {
+                    setNewShopName(e.target.value);
+                    if (shopFormError) setShopFormError(null);
+                  }}
                   placeholder="e.g. Balaji Xerox & Digital Prints"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
-                {newShopName && (
+                {newShopName.trim() && (
                   <p className="mt-1 text-xs text-slate-500 font-mono">
                     Public URL: /shop/{slugifyShopName(newShopName)}
                   </p>
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Shop Address</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Shop Address (3–240 chars)
+                </label>
                 <input
                   type="text"
                   required
+                  minLength={3}
+                  maxLength={240}
                   value={newShopAddress}
-                  onChange={(e) => setNewShopAddress(e.target.value)}
+                  onChange={(e) => {
+                    setNewShopAddress(e.target.value);
+                    if (shopFormError) setShopFormError(null);
+                  }}
                   placeholder="Shop 14, Ground Floor, FC Road, Pune"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Contact Phone</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Contact Phone (6–24 chars)
+                </label>
                 <input
                   type="tel"
                   required
+                  minLength={6}
+                  maxLength={24}
                   value={newShopPhone}
-                  onChange={(e) => setNewShopPhone(e.target.value)}
+                  onChange={(e) => {
+                    setNewShopPhone(e.target.value);
+                    if (shopFormError) setShopFormError(null);
+                  }}
                   placeholder="+91 98230 11223"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
               <button
                 type="submit"
                 disabled={onboardingBusy}
-                className="w-full min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors disabled:opacity-60"
+                className="w-full min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
               >
-                {onboardingBusy ? 'Creating Shop...' : 'Create My Print Shop'}
+                {onboardingBusy && (
+                  <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                )}
+                <span>{onboardingBusy ? 'Creating Shop...' : 'Create My Print Shop'}</span>
               </button>
             </form>
           </div>
@@ -1449,47 +1594,83 @@ export function AdminDashboard({
               <h3 className="text-lg font-bold text-slate-900">Register New Print Shop</h3>
               <button
                 type="button"
-                onClick={() => setShowNewShopModal(false)}
+                onClick={() => {
+                  setShowNewShopModal(false);
+                  setShopFormError(null);
+                }}
                 aria-label="Close modal"
                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {shopFormError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1"
+              >
+                <p className="font-semibold text-rose-950">{shopFormError.userTitle}</p>
+                <p>{shopFormError.userMessage}</p>
+                <p className="font-mono text-[11px] text-rose-700 break-all">
+                  Error code: {shopFormError.code}
+                </p>
+              </div>
+            )}
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Shop Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Shop Name (2–100 chars)
+              </label>
               <input
                 type="text"
                 required
+                minLength={2}
+                maxLength={100}
                 value={newShopName}
-                onChange={(e) => setNewShopName(e.target.value)}
+                onChange={(e) => {
+                  setNewShopName(e.target.value);
+                  if (shopFormError) setShopFormError(null);
+                }}
                 placeholder="e.g. Balaji Xerox & Digital Prints"
                 className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
-              {newShopName && (
+              {newShopName.trim() && (
                 <p className="mt-1 text-xs text-slate-500 font-mono">
                   QR URL: /shop/{slugifyShopName(newShopName)}
                 </p>
               )}
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Shop Address</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Shop Address (3–240 chars)
+              </label>
               <input
                 type="text"
                 required
+                minLength={3}
+                maxLength={240}
                 value={newShopAddress}
-                onChange={(e) => setNewShopAddress(e.target.value)}
+                onChange={(e) => {
+                  setNewShopAddress(e.target.value);
+                  if (shopFormError) setShopFormError(null);
+                }}
                 placeholder="Shop 14, Ground Floor, FC Road, Pune"
                 className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Contact Phone</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Contact Phone (6–24 chars)
+              </label>
               <input
                 type="tel"
                 required
+                minLength={6}
+                maxLength={24}
                 value={newShopPhone}
-                onChange={(e) => setNewShopPhone(e.target.value)}
+                onChange={(e) => {
+                  setNewShopPhone(e.target.value);
+                  if (shopFormError) setShopFormError(null);
+                }}
                 placeholder="+91 98230 11223"
                 className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
@@ -1497,7 +1678,10 @@ export function AdminDashboard({
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowNewShopModal(false)}
+                onClick={() => {
+                  setShowNewShopModal(false);
+                  setShopFormError(null);
+                }}
                 className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-xl"
               >
                 Cancel
@@ -1505,9 +1689,12 @@ export function AdminDashboard({
               <button
                 type="submit"
                 disabled={onboardingBusy}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-colors disabled:opacity-60"
+                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-colors disabled:opacity-60 inline-flex items-center gap-2"
               >
-                {onboardingBusy ? 'Creating Shop...' : 'Create Print Shop'}
+                {onboardingBusy && (
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                )}
+                <span>{onboardingBusy ? 'Creating Shop...' : 'Create Print Shop'}</span>
               </button>
             </div>
           </form>

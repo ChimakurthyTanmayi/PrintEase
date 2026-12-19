@@ -82,6 +82,13 @@ export async function getMyShops(ownerUid: string): Promise<ShopConfig[]> {
   }
 }
 
+function makeValidationError(message: string, code = 'validation/invalid-input'): Error {
+  const err = new Error(message) as Error & { code?: string; rawMessage?: string };
+  err.code = code;
+  err.rawMessage = message;
+  return err;
+}
+
 export async function createShop(params: {
   ownerUid: string;
   ownerEmail: string;
@@ -90,23 +97,67 @@ export async function createShop(params: {
   address: string;
   contactPhone: string;
   isDemo: boolean;
+  preventDuplicateForOwner?: boolean;
 }): Promise<ShopConfig> {
+  const ownerUid = params.ownerUid.trim();
+  const ownerEmail = params.ownerEmail.trim();
+  const cleanName = params.name.trim();
+  const cleanAddress = params.address.trim();
+  const cleanPhone = params.contactPhone.trim();
+
+  if (!ownerUid || !/^[a-zA-Z0-9_-]{3,128}$/.test(ownerUid)) {
+    throw makeValidationError('Authenticated user ID is missing. Please sign in again.', 'unauthenticated');
+  }
+  if (!ownerEmail || ownerEmail.length < 3 || ownerEmail.length > 160) {
+    throw makeValidationError('Your Google account must provide a valid email address.');
+  }
+  if (cleanName.length < 2 || cleanName.length > 100) {
+    throw makeValidationError('Shop name must be between 2 and 100 characters.');
+  }
+  if (cleanAddress.length < 3 || cleanAddress.length > 240) {
+    throw makeValidationError('Shop address must be between 3 and 240 characters.');
+  }
+  if (cleanPhone.length < 6 || cleanPhone.length > 24) {
+    throw makeValidationError('Contact phone must be between 6 and 24 characters.');
+  }
+
+  // Prevent duplicate shop creation during initial onboarding / refresh races
+  if (params.preventDuplicateForOwner) {
+    const existingShops = await getMyShops(ownerUid);
+    if (existingShops.length > 0) {
+      return existingShops[0];
+    }
+  }
+
   const shopId = `shop_${randomHex(6)}`;
   const publicLinkToken = `tok_${randomHex(6)}`;
-  const cleanSlug = slugifyShopName(params.slug || params.name);
+  const baseSlug = slugifyShopName(params.slug || cleanName);
 
-  // Check if slug already exists
-  const existingDir = await getShopDirectoryBySlug(cleanSlug);
-  const finalSlug = existingDir ? `${cleanSlug}-${randomHex(2)}` : cleanSlug;
+  // Guarantee a unique shop slug without overwriting any existing shop
+  let finalSlug = '';
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const candidate = attempt === 0 ? baseSlug : `${baseSlug.slice(0, 56)}-${randomHex(2)}`;
+    const existingDir = await getShopDirectoryBySlug(candidate);
+    if (!existingDir) {
+      finalSlug = candidate;
+      break;
+    }
+  }
+  if (!finalSlug) {
+    throw makeValidationError(
+      'Could not reserve a unique shop link. Please try a different shop name.',
+      'slug/conflict',
+    );
+  }
 
   const shopDocData: ShopConfig = {
     shopId,
-    ownerUid: params.ownerUid,
-    ownerEmail: params.ownerEmail,
+    ownerUid,
+    ownerEmail,
     slug: finalSlug,
-    name: params.name.trim(),
-    address: params.address.trim(),
-    contactPhone: params.contactPhone.trim(),
+    name: cleanName,
+    address: cleanAddress,
+    contactPhone: cleanPhone,
     bwSingleRate: 2,
     bwDoubleRate: 3,
     colorSingleRate: 10,
@@ -124,11 +175,11 @@ export async function createShop(params: {
 
   const dirDocData: ShopPublicProfile = {
     shopId,
-    ownerUid: params.ownerUid,
+    ownerUid,
     slug: finalSlug,
-    name: shopDocData.name,
-    address: shopDocData.address,
-    contactPhone: shopDocData.contactPhone,
+    name: cleanName,
+    address: cleanAddress,
+    contactPhone: cleanPhone,
     bwSingleRate: shopDocData.bwSingleRate,
     bwDoubleRate: shopDocData.bwDoubleRate,
     colorSingleRate: shopDocData.colorSingleRate,
@@ -152,7 +203,20 @@ export async function createShop(params: {
     handleFirestoreError(error, OperationType.WRITE, `shops/${shopId}`);
   }
 
-  return shopDocData;
+  // Retrieve the persisted document so serverTimestamp() fields are resolved
+  try {
+    const savedSnap = await getDoc(doc(db, 'shops', shopId));
+    if (savedSnap.exists()) {
+      return savedSnap.data() as ShopConfig;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `shops/${shopId}`);
+  }
+
+  throw makeValidationError(
+    'Shop creation completed, but the saved document could not be loaded back from Firestore.',
+    'not-found',
+  );
 }
 
 export async function updateShopSettings(

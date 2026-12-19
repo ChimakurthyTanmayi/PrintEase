@@ -110,7 +110,11 @@ export function QrNfcManager({
   useEffect(() => {
     let active = true;
     fetch('/api/config')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) return null;
+        const ct = r.headers.get('content-type') || '';
+        return ct.includes('application/json') ? r.json() : null;
+      })
       .then((data: ServerConfigResponse | null) => {
         if (!active || !data) return;
         setServerPublicAppUrl(data.publicAppUrl || null);
