@@ -3,10 +3,17 @@ import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 
+const envProjectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+const serverProjectId = envProjectId || firebaseConfig.projectId;
+const isCustomServerProject = Boolean(envProjectId) && envProjectId !== firebaseConfig.projectId;
+const serverDatabaseId =
+  (process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
+  (isCustomServerProject ? '(default)' : firebaseConfig.firestoreDatabaseId || '(default)');
+
 const adminApp = getApps().length
   ? getApp()
   : initializeApp({
-      projectId: firebaseConfig.projectId,
+      projectId: serverProjectId,
     });
 
 export const adminAuth = getAuth(adminApp);
@@ -69,10 +76,9 @@ export async function verifyShopOwnership(
     return cached.ownerUid === uid;
   }
 
-  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseConfig.projectId,
-  )}/databases/${encodeURIComponent(databaseId)}/documents/shops/${encodeURIComponent(shopId)}`;
+    serverProjectId,
+  )}/databases/${encodeURIComponent(serverDatabaseId)}/documents/shops/${encodeURIComponent(shopId)}`;
 
   try {
     const response = await fetch(url, {
@@ -112,10 +118,9 @@ export async function fetchPublicShopDirectory(slug: string): Promise<{
     return null;
   }
 
-  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseConfig.projectId,
-  )}/databases/${encodeURIComponent(databaseId)}/documents/shopDirectory/${encodeURIComponent(slug)}`;
+    serverProjectId,
+  )}/databases/${encodeURIComponent(serverDatabaseId)}/documents/shopDirectory/${encodeURIComponent(slug)}`;
 
   try {
     const response = await fetch(url, { method: 'GET' });

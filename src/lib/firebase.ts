@@ -14,21 +14,35 @@ import firebaseAppletConfig from '../../firebase-applet-config.json';
 const env =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
 
-const resolvedFirebaseConfig: FirebaseOptions & { firestoreDatabaseId: string } = {
-  apiKey: env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
-  projectId: env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
+const resolvedProjectId = env.VITE_FIREBASE_PROJECT_ID?.trim() || firebaseAppletConfig.projectId;
+const isCustomProject =
+  Boolean(env.VITE_FIREBASE_PROJECT_ID?.trim()) &&
+  env.VITE_FIREBASE_PROJECT_ID!.trim() !== firebaseAppletConfig.projectId;
+
+// Never leak the AI Studio database ID onto a different Firebase project (e.g. printease12345).
+// Standard Firebase projects use "(default)" unless VITE_FIREBASE_DATABASE_ID is explicitly set.
+const resolvedDatabaseId =
+  env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+  (isCustomProject ? '(default)' : firebaseAppletConfig.firestoreDatabaseId || '(default)');
+
+const resolvedFirebaseConfig: FirebaseOptions = {
+  apiKey: env.VITE_FIREBASE_API_KEY?.trim() || firebaseAppletConfig.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || firebaseAppletConfig.authDomain,
+  projectId: resolvedProjectId,
+  storageBucket:
+    env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || firebaseAppletConfig.storageBucket,
   messagingSenderId:
-    env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
-  appId: env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
-  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || firebaseAppletConfig.measurementId || undefined,
-  firestoreDatabaseId:
-    env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId,
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || firebaseAppletConfig.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID?.trim() || firebaseAppletConfig.appId,
+  measurementId:
+    env.VITE_FIREBASE_MEASUREMENT_ID?.trim() || firebaseAppletConfig.measurementId || undefined,
 };
 
 const app = getApps().length ? getApp() : initializeApp(resolvedFirebaseConfig);
-export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
+export const db =
+  !resolvedDatabaseId || resolvedDatabaseId === '(default)'
+    ? getFirestore(app)
+    : getFirestore(app, resolvedDatabaseId);
 export const auth = getAuth(app);
 
 export const googleProvider = new GoogleAuthProvider();
@@ -37,7 +51,7 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const firebasePublicInfo = {
   projectId: resolvedFirebaseConfig.projectId || '',
   authDomain: resolvedFirebaseConfig.authDomain || '',
-  firestoreDatabaseId: resolvedFirebaseConfig.firestoreDatabaseId || '',
+  firestoreDatabaseId: resolvedDatabaseId,
 };
 
 export const signInWithGoogle = (): Promise<UserCredential> =>
@@ -263,7 +277,14 @@ export function extractFirebaseError(error: unknown): { code: string; message: s
 
 export function describeFirestoreError(error: unknown): ReadableFirestoreError {
   const { code, message } = extractFirebaseError(error);
-  console.error('Firestore Operation Error:', code, message, error);
+  const target = `project "${firebasePublicInfo.projectId}", database "${firebasePublicInfo.firestoreDatabaseId}"`;
+  console.error('Firestore Operation Error:', {
+    code,
+    message,
+    projectId: firebasePublicInfo.projectId,
+    databaseId: firebasePublicInfo.firestoreDatabaseId,
+    error,
+  });
 
   switch (code) {
     case 'permission-denied':
@@ -271,8 +292,7 @@ export function describeFirestoreError(error: unknown): ReadableFirestoreError {
         code,
         message,
         userTitle: 'Permission denied',
-        userMessage:
-          'Firestore rejected this request. Confirm you are signed in with a verified Google account, all fields meet the length requirements, and the latest firestore.rules are deployed.',
+        userMessage: `Firestore (${target}) rejected this request. Make sure the PrintEase firestore.rules are published to this Firebase project and you are signed in with a verified Google account.`,
       };
     case 'unauthenticated':
       return {
@@ -286,14 +306,22 @@ export function describeFirestoreError(error: unknown): ReadableFirestoreError {
         code,
         message,
         userTitle: 'Database or document not found',
-        userMessage: `Verify Firestore database "${firebasePublicInfo.firestoreDatabaseId}" exists in project "${firebasePublicInfo.projectId}".`,
+        userMessage: `Verify Firestore ${target} exists in the Firebase Console.`,
       };
     case 'unavailable':
       return {
         code,
         message,
-        userTitle: 'Database temporarily unavailable',
-        userMessage: 'Could not reach Cloud Firestore. Check your internet connection and try again.',
+        userTitle: 'Cloud Firestore unavailable',
+        userMessage: `Could not reach Cloud Firestore (${target}). Confirm this database exists in Firebase Console, check your internet connection/ad blocker/firewall, and try again.`,
+      };
+    case 'network-request-failed':
+      return {
+        code,
+        message,
+        userTitle: 'Network error',
+        userMessage:
+          'Unable to connect to Google/Firebase servers. Check your internet connection, VPN, or browser extensions and try again.',
       };
     case 'resource-exhausted':
       return {
@@ -308,7 +336,7 @@ export function describeFirestoreError(error: unknown): ReadableFirestoreError {
         code,
         message,
         userTitle: 'Firestore precondition failed',
-        userMessage: `${message} Check Firestore indexes or database configuration.`,
+        userMessage: `${message} Check Firestore indexes or database configuration for ${target}.`,
       };
     case 'validation/invalid-input':
       return {
